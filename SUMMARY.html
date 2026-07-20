@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LLM Speedrun — Summary</title>
+<style>
+  :root {
+    --bg: #0f1117; --card: #181b24; --border: #2a2f3d;
+    --text: #e8eaf0; --muted: #9aa1b2; --accent: #6ee7b7; --accent2: #7dd3fc;
+    --bad: #f87171;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    background: var(--bg); color: var(--text); line-height: 1.6;
+    max-width: 960px; margin: 0 auto; padding: 2.5rem 1.5rem 4rem;
+  }
+  h1 { font-size: 1.9rem; margin-bottom: .3rem; }
+  h1 span { color: var(--accent); }
+  .subtitle { color: var(--muted); margin-bottom: 2rem; }
+  h2 {
+    font-size: 1.25rem; margin: 2.2rem 0 .9rem; padding-bottom: .35rem;
+    border-bottom: 2px solid var(--border); color: var(--accent2);
+  }
+  .card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 10px; padding: 1.1rem 1.3rem; margin-bottom: 1rem;
+  }
+  table { width: 100%; border-collapse: collapse; margin: .6rem 0 1rem; }
+  th, td { padding: .5rem .7rem; text-align: left; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; font-size: .85rem; text-transform: uppercase; letter-spacing: .04em; }
+  td.num { font-variant-numeric: tabular-nums; }
+  .win { color: var(--accent); font-weight: 700; }
+  .drop { color: var(--accent); }
+  code, .mono { font-family: "Cascadia Code", Consolas, monospace; font-size: .9em; color: var(--accent2); }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px,1fr)); gap: .8rem; margin: 1rem 0 1.6rem; }
+  .kpi { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: .9rem 1rem; text-align: center; }
+  .kpi .v { font-size: 1.5rem; font-weight: 700; color: var(--accent); }
+  .kpi .l { font-size: .78rem; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+  ul { margin: .4rem 0 .8rem 1.3rem; }
+  li { margin-bottom: .35rem; }
+  .bar-wrap { margin: .35rem 0 .8rem; }
+  .bar-label { display: flex; justify-content: space-between; font-size: .85rem; color: var(--muted); }
+  .bar { height: 12px; background: #232837; border-radius: 6px; overflow: hidden; }
+  .bar > div { height: 100%; background: linear-gradient(90deg, var(--accent2), var(--accent)); border-radius: 6px; }
+  .split { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  @media (max-width: 700px) { .split { grid-template-columns: 1fr; } }
+  .tag { display: inline-block; font-size: .72rem; padding: .1rem .5rem; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); margin-right: .3rem; }
+  p { margin-bottom: .7rem; }
+  .footer { margin-top: 3rem; color: var(--muted); font-size: .82rem; text-align: center; }
+</style>
+</head>
+<body>
+
+<h1>LLM Speedrun: <span>2.3718 → 1.6411 bpb</span></h1>
+<p class="subtitle">Character-level language modeling on a Hindi corpus under hard caps — 2,000 optimizer steps, 2,000,000 parameters, CPU only, pure PyTorch.</p>
+
+<div class="kpis">
+  <div class="kpi"><div class="v">1.6411</div><div class="l">Final dev BPB</div></div>
+  <div class="kpi"><div class="v">−30.8%</div><div class="l">vs baseline</div></div>
+  <div class="kpi"><div class="v">1,878,240</div><div class="l">params (cap 2M)</div></div>
+  <div class="kpi"><div class="v">2,000 / 2,000</div><div class="l">optimizer steps</div></div>
+</div>
+
+<h2>Results at a glance</h2>
+<table>
+  <tr><th>Run</th><th>Change</th><th>Dev BPB</th><th>Δ</th></tr>
+  <tr><td>1</td><td>Baseline (starter code, byte tokenizer)</td><td class="num">2.3718</td><td class="num">—</td></tr>
+  <tr><td>2</td><td>BPE tokenizer (2048) + Llama-style arch + AdamW schedule</td><td class="num">1.6773</td><td class="num drop">−0.6945</td></tr>
+  <tr><td>3</td><td>Muon optimizer on hidden matrices</td><td class="num">1.6698</td><td class="num drop">−0.0075</td></tr>
+  <tr><td>4</td><td>Batch 16 → 32 (fix token starvation)</td><td class="num win">1.6411</td><td class="num drop">−0.0287</td></tr>
+</table>
+
+<div class="bar-wrap">
+  <div class="bar-label"><span>Run 1 — 2.3718</span></div>
+  <div class="bar"><div style="width:100%"></div></div>
+</div>
+<div class="bar-wrap">
+  <div class="bar-label"><span>Run 2 — 1.6773</span></div>
+  <div class="bar"><div style="width:70.7%"></div></div>
+</div>
+<div class="bar-wrap">
+  <div class="bar-label"><span>Run 3 — 1.6698</span></div>
+  <div class="bar"><div style="width:70.4%"></div></div>
+</div>
+<div class="bar-wrap">
+  <div class="bar-label"><span>Run 4 — 1.6411 (final)</span></div>
+  <div class="bar"><div style="width:69.2%"></div></div>
+</div>
+
+<h2>Architecture</h2>
+<div class="card">
+  <span class="tag">5 layers</span><span class="tag">d_model 160</span><span class="tag">RoPE</span><span class="tag">RMSNorm</span><span class="tag">SwiGLU MLP</span><span class="tag">tied embeddings</span><span class="tag">no biases</span>
+  <table>
+    <tr><th>Component</th><th>Detail</th></tr>
+    <tr><td>Tokenizer</td><td>Byte-level BPE, vocab 2048, trained only on <code>train_corpus.txt</code>, byte fallback → losslessly encodes arbitrary UTF-8. Achieves 3.41 bytes/token on the corpus.</td></tr>
+    <tr><td>Backbone</td><td>5 transformer blocks, embedding dim 160, block size 256</td></tr>
+    <tr><td>Positional encoding</td><td>Rotary embeddings (RoPE) — no learned position table</td></tr>
+    <tr><td>Normalization</td><td>RMSNorm (pre-norm)</td></tr>
+    <tr><td>MLP</td><td>SwiGLU, hidden dim 432</td></tr>
+    <tr><td>Output head</td><td>Tied with input embedding; all linear biases removed</td></tr>
+    <tr><td>Init</td><td>GPT-2 style with 1/√(2·n_layers) residual scaling</td></tr>
+    <tr><td>Total parameters</td><td class="mono">1,878,240 of 2,000,000 cap</td></tr>
+  </table>
+</div>
+
+<h2>Training recipe</h2>
+<div class="card">
+  <table>
+    <tr><th>Setting</th><th>Value</th></tr>
+    <tr><td>Optimizer (2D hidden matrices, 1,548,800 params)</td><td>Muon — momentum orthogonalized via 5 quintic Newton–Schulz iterations, peak LR 0.02</td></tr>
+    <tr><td>Optimizer (embeddings + norms, 329,440 params)</td><td>Auxiliary AdamW, β₂ = 0.95, peak LR 3e-3</td></tr>
+    <tr><td>Schedule</td><td>100-step linear warmup → cosine decay to 5% of peak</td></tr>
+    <tr><td>Batch</td><td>32 sequences × 256 tokens = 8,192 tokens/step (~7.6 epochs)</td></tr>
+    <tr><td>Regularization</td><td>Weight decay 0.1 (matrices only), gradient clip 1.0</td></tr>
+    <tr><td>Steps</td><td>2,000 (exactly at cap)</td></tr>
+    <tr><td>Hardware / wall clock</td><td>CPU only, ~687 ms/step, 1,375 s total</td></tr>
+  </table>
+</div>
+
+<h2>Why this result is strong</h2>
+<div class="card">
+  <p>The whole strategy follows from one observation: <strong>steps are capped, tokens are not</strong>. Every decision maximizes the useful work done per optimizer step.</p>
+  <ul>
+    <li><strong>Compress the text (biggest win, −0.69 bpb).</strong> The baseline byte tokenizer is brutal for Hindi — each character is ~3 UTF-8 bytes, so the model burned its context window on a few words. BPE at 3.41 bytes/token means each of the 2,000 steps processes ~3.4× more text.</li>
+    <li><strong>Condition each step (Muon, −0.0075 bpb).</strong> Orthogonalizing the update matrix keeps all singular directions of the weight matrices learning instead of letting a few dominant ones absorb the step. Nearly free on CPU at this scale (~same ms/step as AdamW). A Lion smoke test lost clearly — sign updates discard gradient magnitude, which hurts at short horizons — and was dropped without spending a full run.</li>
+    <li><strong>Enlarge each step (batch 32, −0.0287 bpb).</strong> The loss curve never flattened in any run — the model was token-starved, not capacity-starved. Doubling tokens/step to 8,192 fixed this at zero step cost, with no overfitting even at ~7.6 epochs.</li>
+    <li><strong>Every parameter earns its keep.</strong> Weight tying and bias removal recycle the parameter budget into layers that actually model the language, keeping the model comfortably under the 2M cap.</li>
+  </ul>
+  <p>The diagnostic thread matters as much as the numbers: Run 3's small dev gain despite a large train-loss gain revealed the true bottleneck was data throughput, which is exactly what Run 4 fixed — the biggest single-run improvement after the tokenizer.</p>
+</div>
+
+<h2>Human vs. machine contribution</h2>
+<div class="split">
+  <div class="card">
+    <h3 style="color:var(--accent); font-size:1rem; margin-bottom:.5rem;">Human (Krishna)</h3>
+    <ul>
+      <li>Came up with the key optimizer idea: use Muon on the 2D hidden matrices with auxiliary AdamW on embeddings/norms, and test it head-to-head against plain AdamW</li>
+      <li>Designed the experiment plan and priority ordering (tokenizer → architecture → optimizer → batch)</li>
+      <li>Ran and monitored all experiments locally; managed the environment, files, and debugging of setup issues</li>
+      <li>Made every go/no-go decision: which runs to spend the limited wall clock on, when to stop tuning, what to submit</li>
+      <li>Read the training logs and dev scores, diagnosed the train-vs-dev gap after Run 3, and decided the final submission checkpoint</li>
+      <li>Wrote the RUNLOG conclusions in his own words</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h3 style="color:var(--accent2); font-size:1rem; margin-bottom:.5rem;">Machine (AI coding assistant)</h3>
+    <ul>
+      <li>Helped implement the code: BPE tokenizer, Llama-style model, trainer with LR schedule, and the pure-PyTorch Muon optimizer</li>
+      <li>Helped break down and understand the problem statement, the hard caps, and the interface requirements</li>
+      <li>Polished the RUNLOG/NOTES writing and generated this summary page</li>
+    </ul>
+  </div>
+</div>
+<div class="card">
+  <p style="margin:0;">Roughly: <strong>the ideas, experiments, and decisions were human-driven; the machine assisted with code and with understanding the problem statement</strong>. All training happened locally on the human side, and every hypothesis — including the Muon + auxiliary-AdamW split — originated with and was validated by the human under time pressure.</p>
+</div>
+
+<h2>What was left on the table</h2>
+<div class="card">
+  <ul>
+    <li><strong>121,760 unspent params</strong> — widening SwiGLU hidden 432 → 482 was queued as Run 5; ran out of wall clock.</li>
+    <li><strong>Muon LR bracket</strong> (0.015 / 0.03) — only the default 0.02 was ever tried.</li>
+    <li><strong>Batch 48–64</strong> — batch 32 showed no overfitting, so more tokens/step may still be free bpb.</li>
+    <li><strong>Vocab sweep</strong> — 4096 trades compression against embedding-table param cost; unclear which wins at 2M params.</li>
+  </ul>
+</div>
+
+<div class="footer">
+  Caps audit: 2,000/2,000 steps · 1,878,240/2,000,000 params · tokenizer trained on train_corpus.txt only · pure PyTorch + numpy · CPU only · no pretrained weights
+</div>
+
+</body>
+</html>
