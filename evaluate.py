@@ -4,10 +4,6 @@ Why per BYTE and not per token: your tokenizer choice changes what a
 "token" is, so per-token loss is not comparable across submissions. Bytes
 of the original text are the same for everyone.
 
-This exact command is what the hidden evaluation runs inside your
-submission folder — keep it working no matter how you change the model or
-tokenizer:
-
     python evaluate.py --checkpoint ckpt.pt --text_file ../data/dev_eval.txt
 
 Prints one JSON line: {"bpb": ..., "n_params": ..., "steps": ...}
@@ -45,8 +41,7 @@ def bits_per_byte(model, cfg, tok, text):
     if tok.decode(id_list) != text:
         raise SystemExit(
             "tokenizer is not lossless: decode(encode(text)) != text. "
-            "bpb over the full byte count would be meaningless — and the "
-            "graders run this same round-trip on the hidden file.")
+            "bpb over the full byte count would be meaningless"
     ids = torch.tensor(id_list, dtype=torch.long)
     assert cfg.block_size >= 2, "block_size must be >= 2 to score anything"
     block, stride = cfg.block_size, max(1, cfg.block_size // 2)
