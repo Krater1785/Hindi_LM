@@ -1,6 +1,5 @@
-"""Improved small GPT: RoPE, RMSNorm, SwiGLU MLP, tied embeddings,
-bias-free linears, scaled residual init. Pure PyTorch. <= 2M params.
-evaluate.py rebuilds this from the config dict saved in the checkpoint.
+"""Compact autoregressive Transformer: RoPE, RMSNorm, SwiGLU MLP, tied
+embeddings, bias-free linears, and scaled residual init. Pure PyTorch.
 """
 import math
 
@@ -18,6 +17,7 @@ class Config:
     mlp_hidden = 432      # SwiGLU hidden (~2/3 * 4d)
     dropout = 0.0
     tie_weights = True
+    split_qkv = False     # True: separate Wq/Wk/Wv for independent Muon updates
 
 
 class RMSNorm(nn.Module):
@@ -43,18 +43,29 @@ class SelfAttention(nn.Module):
     def __init__(self, cfg):
         super().__init__()
         self.n_head = cfg.n_head
-        self.qkv = nn.Linear(cfg.n_embd, 3 * cfg.n_embd, bias=False)
+        self.dropout = cfg.dropout
+        self.split_qkv = getattr(cfg, "split_qkv", False)
+        if self.split_qkv:
+            self.wq = nn.Linear(cfg.n_embd, cfg.n_embd, bias=False)
+            self.wk = nn.Linear(cfg.n_embd, cfg.n_embd, bias=False)
+            self.wv = nn.Linear(cfg.n_embd, cfg.n_embd, bias=False)
+        else:
+            self.qkv = nn.Linear(cfg.n_embd, 3 * cfg.n_embd, bias=False)
         self.proj = nn.Linear(cfg.n_embd, cfg.n_embd, bias=False)
         self.drop = nn.Dropout(cfg.dropout)
 
     def forward(self, x, cos, sin):
         B, T, C = x.shape
-        q, k, v = self.qkv(x).split(C, dim=2)
+        if self.split_qkv:
+            q, k, v = self.wq(x), self.wk(x), self.wv(x)
+        else:
+            q, k, v = self.qkv(x).split(C, dim=2)
         q = q.view(B, T, self.n_head, C // self.n_head).transpose(1, 2)
         k = k.view(B, T, self.n_head, C // self.n_head).transpose(1, 2)
         v = v.view(B, T, self.n_head, C // self.n_head).transpose(1, 2)
         q, k = apply_rope(q, cos, sin), apply_rope(k, cos, sin)
-        y = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+        drop_p = self.dropout if self.training else 0.0
+        y = F.scaled_dot_product_attention(q, k, v, dropout_p=drop_p, is_causal=True)
         y = y.transpose(1, 2).contiguous().view(B, T, C)
         return self.drop(self.proj(y))
 
@@ -89,23 +100,25 @@ class Block(nn.Module):
 class GPT(nn.Module):
     def __init__(self, cfg):
         super().__init__()
+        assert cfg.n_embd % cfg.n_head == 0, "n_embd must be divisible by n_head"
+        hd = cfg.n_embd // cfg.n_head
+        assert hd % 2 == 0, "head dim must be even for RoPE"
         self.cfg = cfg
         self.tok_emb = nn.Embedding(cfg.vocab_size, cfg.n_embd)
         self.drop = nn.Dropout(cfg.dropout)
         self.blocks = nn.ModuleList(Block(cfg) for _ in range(cfg.n_layer))
         self.ln_f = RMSNorm(cfg.n_embd)
         self.head = nn.Linear(cfg.n_embd, cfg.vocab_size, bias=False)
-        if cfg.tie_weights:
-            self.head.weight = self.tok_emb.weight
-        # RoPE cache (not saved in checkpoint)
-        hd = cfg.n_embd // cfg.n_head
+        # RoPE cache (rebuilt dynamically, not stored in checkpoint)
         inv = 1.0 / (10000.0 ** (torch.arange(0, hd, 2).float() / hd))
         t = torch.arange(cfg.block_size).float()
         freqs = torch.outer(t, inv)
         self.register_buffer("rope_cos", torch.cos(freqs), persistent=False)
         self.register_buffer("rope_sin", torch.sin(freqs), persistent=False)
-        # init: GPT-2 style, residual projections scaled down by 1/sqrt(2L)
+        # GPT-2 style init, tie weights after init, then scale residual projections
         self.apply(self._init)
+        if cfg.tie_weights:
+            self.head.weight = self.tok_emb.weight
         scale = 1.0 / math.sqrt(2 * cfg.n_layer)
         for blk in self.blocks:
             with torch.no_grad():
