@@ -1,13 +1,14 @@
-"""Trainer. Within all hard caps:
-  * <= 2,000 optimizer steps  * <= 2,000,000 params
-  * train_corpus.txt only     * pure PyTorch / numpy / stdlib, CPU
+"""CPU-only autoregressive LM trainer under hard parameter and step budgets.
 
---optim {adamw,muon}
-  adamw : AdamW(beta2=0.95), wd on matrices only  (baseline-improved)
-  muon  : Muon on 2D hidden matrices + AdamW on embedding/norms
-Shared: linear warmup + cosine decay, gradient clipping, grad accum.
+Constraints: <= 2,000 optimizer steps, <= 2,000,000 parameters, pure PyTorch.
 
-    python train.py --data ../data/train_corpus.txt --steps 2000 \
+Optimizers (--optim):
+  adamw : AdamW (beta2=0.95) with weight decay on 2D hidden matrices only
+  muon  : Muon on 2D hidden matrices + auxiliary AdamW on embeddings/norms
+Shared: linear warmup + cosine decay, gradient clipping, gradient accumulation.
+
+Example:
+    python train.py --data data/train_corpus.txt --steps 2000 \
         --optim muon --lr 0.02 --aux_lr 3e-3 --batch 32 --out ckpt.pt
 """
 import argparse
@@ -43,8 +44,11 @@ def build_optims(model, args):
     """Return list of (optimizer, base_lr). Schedule scales every base_lr."""
     if args.optim == "adamw":
         decay, no_decay = [], []
-        for p in model.parameters():
-            (decay if p.dim() >= 2 else no_decay).append(p)
+        for name, p in model.named_parameters():
+            if p.dim() >= 2 and "tok_emb" not in name and "head" not in name:
+                decay.append(p)
+            else:
+                no_decay.append(p)
         opt = torch.optim.AdamW(
             [{"params": decay, "weight_decay": args.weight_decay},
              {"params": no_decay, "weight_decay": 0.0}],
@@ -54,7 +58,7 @@ def build_optims(model, args):
     if args.optim == "muon":
         muon_p, aux_p = [], []
         for name, p in model.named_parameters():
-            # 2D hidden matrices go to Muon; embedding (tied) + norms to AdamW
+            # 2D hidden matrices go to Muon; tied embedding + norms go to AdamW
             if p.dim() == 2 and "tok_emb" not in name and "head" not in name:
                 muon_p.append(p)
             else:
@@ -80,12 +84,20 @@ def main():
     ap.add_argument("--lr", type=float, default=0.02,
                     help="peak lr (main optimizer). muon: 0.02; adamw: 2e-3")
     ap.add_argument("--aux_lr", type=float, default=3e-3,
-                    help="peak lr for AdamW side-optim on embedding/norms (muon)")
+                    help="peak lr for auxiliary AdamW on embeddings/norms (muon)")
     ap.add_argument("--min_frac", type=float, default=0.05,
                     help="final lr as a fraction of peak (cosine floor)")
     ap.add_argument("--warmup", type=int, default=100)
     ap.add_argument("--weight_decay", type=float, default=0.1)
     ap.add_argument("--clip", type=float, default=1.0)
+    ap.add_argument("--n_layer", type=int, default=Config.n_layer)
+    ap.add_argument("--n_head", type=int, default=Config.n_head)
+    ap.add_argument("--n_embd", type=int, default=Config.n_embd)
+    ap.add_argument("--mlp_hidden", type=int, default=Config.mlp_hidden)
+    ap.add_argument("--block_size", type=int, default=Config.block_size)
+    ap.add_argument("--dropout", type=float, default=Config.dropout)
+    ap.add_argument("--split_qkv", action="store_true",
+                    help="use separate Q/K/V projections for independent Muon orthogonalization")
     ap.add_argument("--seed", type=int, default=1337)
     ap.add_argument("--out", default="ckpt.pt")
     ap.add_argument("--log_every", type=int, default=100)
@@ -94,7 +106,8 @@ def main():
     torch.manual_seed(args.seed)
     device = "cpu"
 
-    text = open(args.data, encoding="utf-8").read()
+    with open(args.data, encoding="utf-8") as f:
+        text = f.read()
     tok = tokenizer_mod.load()
     ids = torch.tensor(tok.encode(text), dtype=torch.long)
     print(f"corpus: {len(text.encode('utf-8')):,} bytes -> {len(ids):,} tokens "
@@ -102,9 +115,17 @@ def main():
 
     cfg = Config()
     cfg.vocab_size = tok.vocab_size
+    cfg.n_layer = args.n_layer
+    cfg.n_head = args.n_head
+    cfg.n_embd = args.n_embd
+    cfg.mlp_hidden = args.mlp_hidden
+    cfg.block_size = args.block_size
+    cfg.dropout = args.dropout
+    cfg.split_qkv = args.split_qkv
+
     model = GPT(cfg).to(device)
     n = model.n_params()
-    print(f"model: {n:,} params  |  optim: {args.optim}")
+    print(f"model: {n:,} params  |  optim: {args.optim}  |  split_qkv: {cfg.split_qkv}")
     assert n <= MAX_PARAMS, f"cap: max {MAX_PARAMS:,} params"
     tok_per_step = args.batch * args.grad_accum * cfg.block_size
     print(f"tokens/step: {tok_per_step:,}  "
