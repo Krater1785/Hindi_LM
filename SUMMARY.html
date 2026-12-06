@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>LLM Speedrun — Summary</title>
+<title>Budget-Constrained Hindi Language Model — Summary</title>
 <style>
   :root {
     --bg: #0f1117; --card: #181b24; --border: #2a2f3d;
@@ -44,8 +44,6 @@
   .bar-label { display: flex; justify-content: space-between; font-size: .85rem; color: var(--muted); }
   .bar { height: 12px; background: #232837; border-radius: 6px; overflow: hidden; }
   .bar > div { height: 100%; background: linear-gradient(90deg, var(--accent2), var(--accent)); border-radius: 6px; }
-  .split { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
-  @media (max-width: 700px) { .split { grid-template-columns: 1fr; } }
   .tag { display: inline-block; font-size: .72rem; padding: .1rem .5rem; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); margin-right: .3rem; }
   p { margin-bottom: .7rem; }
   .footer { margin-top: 3rem; color: var(--muted); font-size: .82rem; text-align: center; }
@@ -53,8 +51,8 @@
 </head>
 <body>
 
-<h1>LLM Speedrun: <span>2.3718 → 1.6411 bpb</span></h1>
-<p class="subtitle">Character-level language modeling on a Hindi corpus under hard caps — 2,000 optimizer steps, 2,000,000 parameters, CPU only, pure PyTorch.</p>
+<h1>Budget-Constrained Hindi LM: <span>2.3718 → 1.6411 bpb</span></h1>
+<p class="subtitle">Autoregressive language modeling on a 7.3 MB Hindi corpus (evaluated in bits-per-byte) under hard caps — 2,000 optimizer steps, 2,000,000 parameters, CPU only, pure PyTorch.</p>
 
 <div class="kpis">
   <div class="kpi"><div class="v">1.6411</div><div class="l">Final dev BPB</div></div>
@@ -66,10 +64,10 @@
 <h2>Results at a glance</h2>
 <table>
   <tr><th>Run</th><th>Change</th><th>Dev BPB</th><th>Δ</th></tr>
-  <tr><td>1</td><td>Baseline (starter code, byte tokenizer)</td><td class="num">2.3718</td><td class="num">—</td></tr>
-  <tr><td>2</td><td>BPE tokenizer (2048) + Llama-style arch + AdamW schedule</td><td class="num">1.6773</td><td class="num drop">−0.6945</td></tr>
-  <tr><td>3</td><td>Muon optimizer on hidden matrices</td><td class="num">1.6698</td><td class="num drop">−0.0075</td></tr>
-  <tr><td>4</td><td>Batch 16 → 32 (fix token starvation)</td><td class="num win">1.6411</td><td class="num drop">−0.0287</td></tr>
+  <tr><td>1</td><td>Baseline (raw UTF-8 byte tokenizer, constant LR)</td><td class="num">2.3718</td><td class="num">—</td></tr>
+  <tr><td>2</td><td>Byte-level BPE (2048) + Llama-style arch + AdamW cosine schedule</td><td class="num">1.6773</td><td class="num drop">−0.6945</td></tr>
+  <tr><td>3</td><td>Muon optimizer on 2D hidden matrices (+ aux AdamW)</td><td class="num">1.6698</td><td class="num drop">−0.0075</td></tr>
+  <tr><td>4</td><td>Batch 16 → 32 (resolve token starvation)</td><td class="num win">1.6411</td><td class="num drop">−0.0287</td></tr>
 </table>
 
 <div class="bar-wrap">
@@ -119,56 +117,29 @@
   </table>
 </div>
 
-<h2>Why this result is strong</h2>
+<h2>Key design decisions</h2>
 <div class="card">
-  <p>The whole strategy follows from one observation: <strong>steps are capped, tokens are not</strong>. Every decision maximizes the useful work done per optimizer step.</p>
+  <p>The strategy follows from one binding constraint: <strong>optimizer steps are capped, tokens per step are not</strong>. Every change maximizes useful learning per step.</p>
   <ul>
-    <li><strong>Compress the text (biggest win, −0.69 bpb).</strong> The baseline byte tokenizer is brutal for Hindi — each character is ~3 UTF-8 bytes, so the model burned its context window on a few words. BPE at 3.41 bytes/token means each of the 2,000 steps processes ~3.4× more text.</li>
-    <li><strong>Condition each step (Muon, −0.0075 bpb).</strong> Orthogonalizing the update matrix keeps all singular directions of the weight matrices learning instead of letting a few dominant ones absorb the step. Nearly free on CPU at this scale (~same ms/step as AdamW). A Lion smoke test lost clearly — sign updates discard gradient magnitude, which hurts at short horizons — and was dropped without spending a full run.</li>
-    <li><strong>Enlarge each step (batch 32, −0.0287 bpb).</strong> The loss curve never flattened in any run — the model was token-starved, not capacity-starved. Doubling tokens/step to 8,192 fixed this at zero step cost, with no overfitting even at ~7.6 epochs.</li>
-    <li><strong>Every parameter earns its keep.</strong> Weight tying and bias removal recycle the parameter budget into layers that actually model the language, keeping the model comfortably under the 2M cap.</li>
+    <li><strong>Compress the text (−0.6945 bpb combined with arch/schedule).</strong> Raw UTF-8 Hindi burns ~3 bytes per character, causing a byte tokenizer to spend its 256-token context on a few words. Byte-level BPE at 3.41 bytes/token lets each of the 2,000 steps process ~3.4× more Hindi text.</li>
+    <li><strong>Condition each update (Muon, −0.0075 bpb).</strong> Orthogonalizing hidden-matrix momentum via 5 Newton–Schulz iterations updates all singular directions evenly at roughly the same CPU step latency as AdamW (~370 ms/step at batch 16). A Lion smoke test underperformed at short horizons because sign updates discard gradient magnitude and was dropped.</li>
+    <li><strong>Resolve token starvation (batch 32, −0.0287 bpb).</strong> In Run 3, train loss dropped sharply (3.2595 → 3.1851) while dev BPB barely moved, pointing to a data-throughput bottleneck rather than optimization. Doubling batch size to 8,192 tokens/step delivered the largest single-variable gain after tokenization, with the dev gap widening late in training rather than overfitting at ~7.6 epochs.</li>
+    <li><strong>Preserve parameter efficiency.</strong> Tied input/output embeddings, RoPE, and bias-free linear layers keep the full 5-layer SwiGLU model under the 2M parameter cap.</li>
   </ul>
-  <p>The diagnostic thread matters as much as the numbers: Run 3's small dev gain despite a large train-loss gain revealed the true bottleneck was data throughput, which is exactly what Run 4 fixed — the biggest single-run improvement after the tokenizer.</p>
 </div>
 
-<h2>Human vs. machine contribution</h2>
-<div class="split">
-  <div class="card">
-    <h3 style="color:var(--accent); font-size:1rem; margin-bottom:.5rem;">Human (Krishna)</h3>
-    <ul>
-      <li>Came up with the key optimizer idea: use Muon on the 2D hidden matrices with auxiliary AdamW on embeddings/norms, and test it head-to-head against plain AdamW</li>
-      <li>Designed the experiment plan and priority ordering (tokenizer → architecture → optimizer → batch)</li>
-      <li>Ran and monitored all experiments locally; managed the environment, files, and debugging of setup issues</li>
-      <li>Made every go/no-go decision: which runs to spend the limited wall clock on, when to stop tuning, what to submit</li>
-      <li>Read the training logs and dev scores, diagnosed the train-vs-dev gap after Run 3, and decided the final submission checkpoint</li>
-      <li>Wrote the RUNLOG conclusions in his own words</li>
-    </ul>
-  </div>
-  <div class="card">
-    <h3 style="color:var(--accent2); font-size:1rem; margin-bottom:.5rem;">Machine (AI coding assistant)</h3>
-    <ul>
-      <li>Helped implement the code: BPE tokenizer, Llama-style model, trainer with LR schedule, and the pure-PyTorch Muon optimizer</li>
-      <li>Helped break down and understand the problem statement, the hard caps, and the interface requirements</li>
-      <li>Polished the RUNLOG/NOTES writing and generated this summary page</li>
-    </ul>
-  </div>
-</div>
-<div class="card">
-  <p style="margin:0;">Roughly: <strong>the ideas, experiments, and decisions were human-driven; the machine assisted with code and with understanding the problem statement</strong>. All training happened locally on the human side, and every hypothesis — including the Muon + auxiliary-AdamW split — originated with and was validated by the human under time pressure.</p>
-</div>
-
-<h2>What was left on the table</h2>
+<h2>Open ablations &amp; headroom</h2>
 <div class="card">
   <ul>
-    <li><strong>121,760 unspent params</strong> — widening SwiGLU hidden 432 → 482 was queued as Run 5; ran out of wall clock.</li>
-    <li><strong>Muon LR bracket</strong> (0.015 / 0.03) — only the default 0.02 was ever tried.</li>
-    <li><strong>Batch 48–64</strong> — batch 32 showed no overfitting, so more tokens/step may still be free bpb.</li>
-    <li><strong>Vocab sweep</strong> — 4096 trades compression against embedding-table param cost; unclear which wins at 2M params.</li>
+    <li><strong>Isolate BPE vs. architecture:</strong> Run 2 bundled BPE, Llama-style primitives, and cosine decay; a BPE-only baseline ablation would cleanly separate tokenization from architectural gains.</li>
+    <li><strong>Use the remaining 121,760 params:</strong> Widening SwiGLU hidden dim from 432 to 482 brings total parameters to 1,998,240 (99.9% of cap).</li>
+    <li><strong>Muon LR bracket (0.015 / 0.03):</strong> Only the default 0.02 peak LR was evaluated.</li>
+    <li><strong>Batch 48–64 &amp; vocab 4096:</strong> Batch 32 showed no overfitting, leaving room to test higher token throughput and the compression vs. embedding-size tradeoff at larger vocabularies.</li>
   </ul>
 </div>
 
 <div class="footer">
-  Caps audit: 2,000/2,000 steps · 1,878,240/2,000,000 params · tokenizer trained on train_corpus.txt only · pure PyTorch + numpy · CPU only · no pretrained weights
+  Constraints verified: 2,000/2,000 steps · 1,878,240/2,000,000 params · tokenizer fit on train_corpus.txt only · pure PyTorch + NumPy · CPU only · no pretrained weights
 </div>
 
 </body>
