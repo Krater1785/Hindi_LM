@@ -4,7 +4,7 @@ Lossless by construction: every token is a byte sequence; decode simply
 concatenates bytes, so decode(encode(text)) == text for any UTF-8 text.
 Unknown bytes always fall back to the 256 base byte tokens.
 
-Train once (from the starter folder):
+Train once:
     python tokenizer.py --train ../data/train_corpus.txt --vocab 2048
 
 This saves bpe.json NEXT TO THIS FILE. load() picks it up automatically
