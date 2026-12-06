@@ -1,14 +1,14 @@
-"""Score a checkpoint: BITS PER BYTE on a text file. Lower is better.
+"""Evaluate a checkpoint in bits-per-byte (BPB) on a UTF-8 text file.
 
-Why per BYTE and not per token: your tokenizer choice changes what a
-"token" is, so per-token loss is not comparable across submissions. Bytes
-of the original text are the same for everyone.
+Normalizing cross-entropy by raw UTF-8 byte count keeps scores directly
+comparable across different tokenizers (e.g., raw byte vs. BPE). Evaluation
+uses a 50%-overlap sliding window so every token after the first is scored
+exactly once with at least block_size // 2 tokens of left context.
 
-    python evaluate.py --checkpoint ckpt.pt --text_file ../data/dev_eval.txt
+Example:
+    python evaluate.py --checkpoint ckpt.pt --text_file data/dev_eval.txt
 
 Prints one JSON line: {"bpb": ..., "n_params": ..., "steps": ...}
-Evaluation uses a sliding window with 50% context carry-over, so every
-token except the very first is predicted with real left context.
 """
 import argparse
 import json
@@ -33,15 +33,14 @@ def load_model(ckpt_path):
 
 @torch.no_grad()
 def bits_per_byte(model, cfg, tok, text):
-    """Every token except the very first is scored exactly once, with at
-    least block/2 tokens of real left context (sliding window)."""
+    """Score every token except index 0 once using a 50%-stride sliding window."""
     n_bytes = len(text.encode("utf-8"))
     assert n_bytes > 0, "eval text is empty"
     id_list = tok.encode(text)
     if tok.decode(id_list) != text:
         raise SystemExit(
-            "tokenizer is not lossless: decode(encode(text)) != text. "
-            "bpb over the full byte count would be meaningless"
+            "Tokenizer is not lossless: decode(encode(text)) != text. "
+            "BPB over raw UTF-8 bytes requires an exact round-trip.")
     ids = torch.tensor(id_list, dtype=torch.long)
     assert cfg.block_size >= 2, "block_size must be >= 2 to score anything"
     block, stride = cfg.block_size, max(1, cfg.block_size // 2)
@@ -71,7 +70,8 @@ def main():
     args = ap.parse_args()
     model, cfg, ckpt = load_model(args.checkpoint)
     tok = tokenizer_mod.load()
-    text = open(args.text_file, encoding="utf-8").read()
+    with open(args.text_file, encoding="utf-8") as f:
+        text = f.read()
     bpb, n_scored, n_tokens = bits_per_byte(model, cfg, tok, text)
     print(json.dumps({
         "bpb": round(bpb, 4),
